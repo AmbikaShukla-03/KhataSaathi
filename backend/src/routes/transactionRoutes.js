@@ -1,0 +1,327 @@
+
+const express = require("express");
+const mongoose = require("mongoose");
+const Transaction = require("../models/Transaction");
+const Customer = require("../models/Customer");
+
+const router = express.Router();
+// Get dashboard summary
+// Get dashboard summary
+router.get("/summary", async (req, res) => {
+  try {
+    // Calculate the start of today in Indian Standard Time
+    const dateParts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(new Date());
+
+    const dateValues = {};
+
+    dateParts.forEach((part) => {
+      dateValues[part.type] = part.value;
+    });
+
+    const startOfDay = new Date(
+      Date.UTC(
+        Number(dateValues.year),
+        Number(dateValues.month) - 1,
+        Number(dateValues.day),
+        -5,
+        -30
+      )
+    );
+
+    const endOfDay = new Date(
+      startOfDay.getTime() + 24 * 60 * 60 * 1000
+    );
+
+    const [customerCount, totals, todayTotals, todayCount] =
+      await Promise.all([
+        Customer.countDocuments({ isActive: true }),
+
+        Transaction.aggregate([
+          {
+            $group: {
+              _id: null,
+              totalUdhaarPaise: {
+                $sum: {
+                  $cond: [
+                    { $eq: ["$type", "credit"] },
+                    "$amountPaise",
+                    0
+                  ]
+                }
+              },
+              totalPaymentsPaise: {
+                $sum: {
+                  $cond: [
+                    { $eq: ["$type", "payment"] },
+                    "$amountPaise",
+                    0
+                  ]
+                }
+              }
+            }
+          }
+        ]),
+
+        Transaction.aggregate([
+          {
+            $match: {
+              createdAt: {
+                $gte: startOfDay,
+                $lt: endOfDay
+              }
+            }
+          },
+          {
+            $group: {
+              _id: null,
+              todayUdhaarPaise: {
+                $sum: {
+                  $cond: [
+                    { $eq: ["$type", "credit"] },
+                    "$amountPaise",
+                    0
+                  ]
+                }
+              },
+              todayCollectionPaise: {
+                $sum: {
+                  $cond: [
+                    { $eq: ["$type", "payment"] },
+                    "$amountPaise",
+                    0
+                  ]
+                }
+              }
+            }
+          }
+        ]),
+
+        Transaction.countDocuments({
+          createdAt: {
+            $gte: startOfDay,
+            $lt: endOfDay
+          }
+        })
+      ]);
+
+    const totalUdhaarPaise = totals[0]?.totalUdhaarPaise || 0;
+    const totalPaymentsPaise = totals[0]?.totalPaymentsPaise || 0;
+
+    const todayUdhaarPaise =
+      todayTotals[0]?.todayUdhaarPaise || 0;
+
+    const todayCollectionPaise =
+      todayTotals[0]?.todayCollectionPaise || 0;
+
+    res.status(200).json({
+      customerCount,
+      totalUdhaar: totalUdhaarPaise / 100,
+      totalPayments: totalPaymentsPaise / 100,
+      outstanding:
+        (totalUdhaarPaise - totalPaymentsPaise) / 100,
+      todayUdhaar: todayUdhaarPaise / 100,
+      todayCollection: todayCollectionPaise / 100,
+      todayTransactions: todayCount
+    });
+  } catch (error) {
+    res.status(500).json({
+      message: "Could not load dashboard summary",
+      error: error.message
+    });
+  }
+});
+
+// Add udhaar or record a payment
+
+// Add udhaar or record a payment safely
+router.post("/", async (req, res) => {
+  try {
+    const { customerId, clientId, type, amount, note } = req.body;
+
+    if (
+      typeof clientId !== "string" ||
+      !clientId.trim() ||
+      clientId.length > 100
+    ) {
+      return res.status(400).json({
+        message: "A valid client transaction ID is required"
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(customerId)) {
+      return res.status(400).json({
+        message: "Invalid customer ID"
+      });
+    }
+
+    if (!["credit", "payment"].includes(type)) {
+      return res.status(400).json({
+        message: "Type must be credit or payment"
+      });
+    }
+
+    if (
+      typeof amount !== "number" ||
+      !Number.isFinite(amount) ||
+      !Number.isSafeInteger(amount * 100) ||
+      amount <= 0
+    ) {
+      return res.status(400).json({
+        message: "Enter a valid amount greater than zero"
+      });
+    }
+
+    if (note !== undefined && typeof note !== "string") {
+      return res.status(400).json({
+        message: "Note must be text"
+      });
+    }
+
+    const amountPaise = Math.round(amount * 100);
+    const cleanNote = (note || "").trim();
+
+    // If this transaction was already saved, return the existing record.
+    const existing = await Transaction.findOne({
+      clientId: clientId.trim()
+    });
+
+    if (existing) {
+      const sameTransaction =
+        existing.customer.toString() === customerId &&
+        existing.type === type &&
+        existing.amountPaise === amountPaise &&
+        existing.note === cleanNote;
+
+      if (!sameTransaction) {
+        return res.status(409).json({
+          message: "This transaction ID was already used for different details"
+        });
+      }
+
+      return res.status(200).json({
+        message: "Transaction was already recorded",
+        transaction: existing,
+        duplicate: true
+      });
+    }
+
+    const customer = await Customer.findOne({
+      _id: customerId,
+      isActive: true
+    });
+
+    if (!customer) {
+      return res.status(404).json({
+        message: "Customer not found"
+      });
+    }
+
+    const transaction = await Transaction.create({
+      customer: customerId,
+      clientId: clientId.trim(),
+      type,
+      amountPaise,
+      note: cleanNote
+    });
+
+    return res.status(201).json({
+      message: type === "credit"
+        ? "Udhaar recorded successfully"
+        : "Payment recorded successfully",
+      transaction
+    });
+  } catch (error) {
+    // Handle simultaneous retries of the same transaction.
+if (error.code === 11000) {
+  const existing = await Transaction.findOne({
+    clientId: req.body.clientId
+  });
+
+  if (existing) {
+    const sameTransaction =
+      existing.customer.toString() === req.body.customerId &&
+      existing.type === req.body.type &&
+      existing.amountPaise === Math.round(req.body.amount * 100) &&
+      existing.note === (req.body.note || "").trim();
+
+    if (sameTransaction) {
+      return res.status(200).json({
+        message: "Transaction was already recorded",
+        transaction: existing,
+        duplicate: true
+      });
+    }
+
+    return res.status(409).json({
+      message: "This transaction ID was already used for different details"
+    });
+  }
+
+  return res.status(409).json({
+    message: "Duplicate transaction ID"
+  });
+} 
+    console.error("Transaction save failed:", error.message);
+
+    return res.status(500).json({
+      message: "Could not save transaction"
+    });
+  }
+});
+
+
+// Get transaction history and balance for one customer
+router.get("/customer/:customerId", async (req, res) => {
+  try {
+    const { customerId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(customerId)) {
+      return res.status(400).json({
+        message: "Invalid customer ID"
+      });
+    }
+
+    const customer = await Customer.findOne({
+      _id: customerId,
+      isActive: true
+    });
+
+    if (!customer) {
+      return res.status(404).json({
+        message: "Customer not found"
+      });
+    }
+
+    const transactions = await Transaction.find({
+      customer: customerId
+    }).sort({ createdAt: -1 });
+
+    const balancePaise = transactions.reduce((balance, item) => {
+      return balance + (
+        item.type === "credit"
+          ? item.amountPaise
+          : -item.amountPaise
+      );
+    }, 0);
+
+    res.status(200).json({
+      customer,
+      balancePaise,
+      balance: balancePaise / 100,
+      transactions
+    });
+  } catch (error) {
+    res.status(500).json({
+      message: "Could not retrieve transaction history",
+      error: error.message
+    });
+  }
+});
+
+module.exports = router;
+
