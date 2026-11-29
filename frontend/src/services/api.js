@@ -159,9 +159,9 @@ export async function syncPendingTransactions() {
 }
 
 // Get dashboard summary
-export async function getDashboardSummary() {
+export async function getDashboardSummary(period = "today") {
   try {
-    const response = await fetch(`${API_URL}/transactions/summary`);
+    const response = await fetch(`${API_URL}/transactions/summary?period=${period}`);
 
     const data = await response.json();
 

@@ -52,6 +52,7 @@ function App() {
   const [dashboardSummary, setDashboardSummary] = useState(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+  const [summaryPeriod, setSummaryPeriod] = useState("today");
   const [loadingCustomers, setLoadingCustomers] = useState(false);
   const [customerError, setCustomerError] = useState("");
   const [showCustomerForm, setShowCustomerForm] = useState(false);
@@ -438,12 +439,12 @@ async function confirmVoiceAction() {
     }
   }
 
-  async function loadDashboardSummary() {
+  async function loadDashboardSummary(period = summaryPeriod) {
     setLoadingSummary(true);
     setSummaryError("");
 
     try {
-      const data = await getDashboardSummary();
+      const data = await getDashboardSummary(period);
       setDashboardSummary(data);
     } catch (error) {
       setSummaryError(error.message || "Could not load dashboard summary.");
@@ -457,7 +458,7 @@ async function confirmVoiceAction() {
       loadCustomers();
       loadDashboardSummary();
     }
-  }, [screen]);
+  }, [screen, summaryPeriod]);
 
 
   async function handleAddCustomer(e) {
@@ -652,6 +653,19 @@ async function handleAddTransaction(e) {
           <div className="date-label">KhataSaathi Dashboard</div>
         </section>
 
+        <div className="summary-period-control" style={{ marginBottom: "14px" }}>
+          <label htmlFor="summary-period">View report: </label>
+          <select
+            id="summary-period"
+            value={summaryPeriod}
+            onChange={(e) => setSummaryPeriod(e.target.value)}
+          >
+            <option value="today">Today</option>
+            <option value="month">This month</option>
+            <option value="year">This year</option>
+          </select>
+        </div>
+
         <section className="stats-grid">
           <div className="stat-card">
             <span>Total outstanding</span>
@@ -663,21 +677,21 @@ async function handleAddTransaction(e) {
           </div>
 
           <div className="stat-card">
-            <span>Today's collection</span>
+            <span>{summaryPeriod === "today" ? "Today's collection" : summaryPeriod === "month" ? "This month's collection" : "This year's collection"}</span>
             <h2>{loadingSummary
                   ? "Loading..."
-                  : formatMoney(dashboardSummary?.todayCollection)}
+                  : formatMoney(dashboardSummary?.periodCollection)}
             </h2>
-            <small>Payments received today</small>
+            <small>Payments received during this period</small>
           </div>
 
           <div className="stat-card">
-            <span>Today's udhaar</span>
+            <span>{summaryPeriod === "today" ? "Today's udhaar" : summaryPeriod === "month" ? "This month's udhaar" : "This year's udhaar"}</span>
             <h2>{loadingSummary
                   ? "Loading..."
-                  : formatMoney(dashboardSummary?.todayUdhaar)}
+                  : formatMoney(dashboardSummary?.periodUdhaar)}
             </h2>
-            <small>New credit recorded today</small>
+            <small>New credit recorded during this period</small>
           </div>
 
           <div className="stat-card">
@@ -687,6 +701,9 @@ async function handleAddTransaction(e) {
             <small>Your saved customer list</small>
           </div>
         </section>
+        <p className="period-transaction-count">
+          {loadingSummary ? "Loading transaction count..." : `${dashboardSummary?.periodTransactions ?? 0} transactions in this period`}
+        </p>
         {summaryError && (
           <p style={errorStyle}>{summaryError}</p>
         )}

@@ -9,35 +9,55 @@ const router = express.Router();
 // Get dashboard summary
 router.get("/summary", async (req, res) => {
   try {
-    // Calculate the start of today in Indian Standard Time
-    const dateParts = new Intl.DateTimeFormat("en-CA", {
+    const period = ["today", "month", "year"].includes(req.query.period)
+      ? req.query.period
+      : "today";
+
+    // Indian calendar date and period boundaries (IST = UTC + 05:30).
+    const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Kolkata",
       year: "numeric",
       month: "2-digit",
       day: "2-digit"
     }).formatToParts(new Date());
 
-    const dateValues = {};
-
-    dateParts.forEach((part) => {
-      dateValues[part.type] = part.value;
+    const values = {};
+    parts.forEach((part) => {
+      values[part.type] = part.value;
     });
 
-    const startOfDay = new Date(
-      Date.UTC(
-        Number(dateValues.year),
-        Number(dateValues.month) - 1,
-        Number(dateValues.day),
-        -5,
-        -30
-      )
+    const year = Number(values.year);
+    const month = Number(values.month);
+    const day = Number(values.day);
+
+    let startYear = year;
+    let startMonth = month - 1;
+    let startDay = day;
+
+    if (period === "month") startDay = 1;
+    if (period === "year") {
+      startMonth = 0;
+      startDay = 1;
+    }
+
+    const startOfPeriod = new Date(
+      Date.UTC(startYear, startMonth, startDay, -5, -30)
     );
 
-    const endOfDay = new Date(
-      startOfDay.getTime() + 24 * 60 * 60 * 1000
-    );
+    let endOfPeriod;
+    if (period === "today") {
+      endOfPeriod = new Date(startOfPeriod.getTime() + 86400000);
+    } else if (period === "month") {
+      endOfPeriod = new Date(
+        Date.UTC(year, month, 1, -5, -30)
+      );
+    } else {
+      endOfPeriod = new Date(
+        Date.UTC(year + 1, 0, 1, -5, -30)
+      );
+    }
 
-    const [customerCount, totals, todayTotals, todayCount] =
+    const [customerCount, totals, periodTotals, periodTransactions] =
       await Promise.all([
         Customer.countDocuments({ isActive: true }),
 
@@ -47,20 +67,12 @@ router.get("/summary", async (req, res) => {
               _id: null,
               totalUdhaarPaise: {
                 $sum: {
-                  $cond: [
-                    { $eq: ["$type", "credit"] },
-                    "$amountPaise",
-                    0
-                  ]
+                  $cond: [{ $eq: ["$type", "credit"] }, "$amountPaise", 0]
                 }
               },
               totalPaymentsPaise: {
                 $sum: {
-                  $cond: [
-                    { $eq: ["$type", "payment"] },
-                    "$amountPaise",
-                    0
-                  ]
+                  $cond: [{ $eq: ["$type", "payment"] }, "$amountPaise", 0]
                 }
               }
             }
@@ -71,62 +83,54 @@ router.get("/summary", async (req, res) => {
           {
             $match: {
               createdAt: {
-                $gte: startOfDay,
-                $lt: endOfDay
+                $gte: startOfPeriod,
+                $lt: endOfPeriod
               }
             }
           },
           {
             $group: {
               _id: null,
-              todayUdhaarPaise: {
+              udhaarPaise: {
                 $sum: {
-                  $cond: [
-                    { $eq: ["$type", "credit"] },
-                    "$amountPaise",
-                    0
-                  ]
+                  $cond: [{ $eq: ["$type", "credit"] }, "$amountPaise", 0]
                 }
               },
-              todayCollectionPaise: {
+              collectionPaise: {
                 $sum: {
-                  $cond: [
-                    { $eq: ["$type", "payment"] },
-                    "$amountPaise",
-                    0
-                  ]
+                  $cond: [{ $eq: ["$type", "payment"] }, "$amountPaise", 0]
                 }
-              }
+              },
+              transactions: { $sum: 1 }
             }
           }
         ]),
 
         Transaction.countDocuments({
           createdAt: {
-            $gte: startOfDay,
-            $lt: endOfDay
+            $gte: startOfPeriod,
+            $lt: endOfPeriod
           }
         })
       ]);
 
     const totalUdhaarPaise = totals[0]?.totalUdhaarPaise || 0;
     const totalPaymentsPaise = totals[0]?.totalPaymentsPaise || 0;
-
-    const todayUdhaarPaise =
-      todayTotals[0]?.todayUdhaarPaise || 0;
-
-    const todayCollectionPaise =
-      todayTotals[0]?.todayCollectionPaise || 0;
+    const udhaarPaise = periodTotals[0]?.udhaarPaise || 0;
+    const collectionPaise = periodTotals[0]?.collectionPaise || 0;
 
     res.status(200).json({
       customerCount,
       totalUdhaar: totalUdhaarPaise / 100,
       totalPayments: totalPaymentsPaise / 100,
-      outstanding:
-        (totalUdhaarPaise - totalPaymentsPaise) / 100,
-      todayUdhaar: todayUdhaarPaise / 100,
-      todayCollection: todayCollectionPaise / 100,
-      todayTransactions: todayCount
+      outstanding: (totalUdhaarPaise - totalPaymentsPaise) / 100,
+      period,
+      periodUdhaar: udhaarPaise / 100,
+      periodCollection: collectionPaise / 100,
+      periodTransactions,
+      todayUdhaar: period === "today" ? udhaarPaise / 100 : undefined,
+      todayCollection: period === "today" ? collectionPaise / 100 : undefined,
+      todayTransactions: period === "today" ? periodTransactions : undefined
     });
   } catch (error) {
     res.status(500).json({

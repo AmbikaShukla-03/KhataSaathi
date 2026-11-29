@@ -1,0 +1,21 @@
+services:
+  backend:
+    build: ./backend
+    container_name: khatasaathi-backend
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+      MONGO_URI: ${MONGO_URI:-}
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: khatasaathi-frontend
+    ports:
+      - "3000:5173"
+    environment:
+      VITE_API_URL: http://localhost:5000/api
+    depends_on:
+      - backend
+    restart: unless-stopped
