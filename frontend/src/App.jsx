@@ -152,14 +152,22 @@ useEffect(() => {
       return;
     }
 
+
     if (result.intent === "balance") {
       try {
-        const data = await getCustomerTransactions(result.customer._id);
+        const data = await openCustomerKhata(result.customer);
+
+        if (!data) {
+          setVoiceError("Could not load this customer's khata.");
+          return;
+        }
+
         const message = language === "हिन्दी"
           ? `${result.customer.name} का बाकी बैलेंस ${formatMoney(data.balance)} है।`
           : language === "मराठी"
             ? `${result.customer.name} यांची बाकी रक्कम ${formatMoney(data.balance)} आहे.`
             : `${result.customer.name}'s outstanding balance is ${formatMoney(data.balance)}.`;
+
         setPendingVoiceAction(null);
         setVoiceError("");
         setVoiceMessage(message);
@@ -213,7 +221,7 @@ useEffect(() => {
         .trim();
 
       const isCancel = /\b(no|nope|cancel|stop|nahi|nahin|नहीं|नही|नको|रद्द)\b/iu.test(reply);
-      const isCorrection = /(change|correct|update|make it|set amount|amount|badlo|बदलो|बदल|रक्कम|रकम)/iu.test(reply);
+      const isCorrection = /(change|correct|update|make it|set amount|amount|badlo|बदलो|बदल|रक्कम|रकम|कर दो|कर दो|करें|कर देना|बना दो|करून दे)/iu.test(reply);
       const isConfirm = /\b(yes|yeah|yep|haan|han|ha|ji|okay|ok|confirm|save|हाँ|हां|जी|हो|बरं|ठीक)\b/iu.test(reply);
 
       if (isCancel) {
@@ -283,7 +291,7 @@ useEffect(() => {
         const latest = event.results[event.results.length - 1];
         if (latest && latest.isFinal){ latestVoiceHandlerRef.current?.(latest[0].transcript)};
       };
-      
+
             recognition.onerror = (event) => {
         if (event.error === "not-allowed" || event.error === "service-not-allowed") {
           setVoiceError("Microphone permission denied. Allow microphone access in Chrome.");
@@ -339,8 +347,8 @@ useEffect(() => {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   }
 
-    
-  
+
+
 async function confirmVoiceAction() {
   if (!pendingVoiceAction) return;
 
@@ -491,7 +499,8 @@ async function confirmVoiceAction() {
     }
   }
 
-  async function openCustomerKhata(customer) {
+
+async function openCustomerKhata(customer) {
   setSelectedCustomer(customer);
   setLedgerData(null);
   setTransactionMode("");
@@ -501,12 +510,15 @@ async function confirmVoiceAction() {
   try {
     const data = await getCustomerTransactions(customer._id);
     setLedgerData(data);
+    return data;
   } catch (error) {
     setTransactionError(error.message || "Could not load customer khata.");
+    return null;
   } finally {
     setLoadingLedger(false);
   }
 }
+
 
 function openTransactionForm(type) {
   if (!selectedCustomer) {
@@ -523,7 +535,7 @@ function openTransactionForm(type) {
   setTransactionNote("");
   setTransactionError("");
 }
-    
+
 async function handleAddTransaction(e) {
   e.preventDefault();
 
